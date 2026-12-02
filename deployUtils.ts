@@ -90,6 +90,43 @@ export async function checkSufficientBalance(
 }
 
 /**
+ * Resolves the Batcher deployment signer from the
+ * PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT secret, loaded directly instead
+ * of via an ethers.getSigners() index lookup (same pattern as
+ * scripts/transferBatcherOwnership.ts). Selection is fail-closed: a missing,
+ * malformed, or unfunded key aborts instead of falling back to another signer.
+ * Signer balances are attacker-influenceable (anyone can send funds to an
+ * address) and must never determine the deployer/owner identity.
+ * Accepts the key with or without the 0x prefix (hardhat config accepts both).
+ */
+export async function resolveBatcherDeployer(
+  provider: ethers.Provider
+): Promise<{ deployer: ethers.Wallet; address: string }> {
+  const deployerKeyRaw = (
+    process.env.PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT || ''
+  ).trim();
+  const deployerKey = deployerKeyRaw.startsWith('0x')
+    ? deployerKeyRaw
+    : `0x${deployerKeyRaw}`;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(deployerKey)) {
+    throw new Error(
+      'PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT is required and must be a valid secp256k1 private key'
+    );
+  }
+  const deployer = new ethers.Wallet(deployerKey, provider);
+  const address = await deployer.getAddress();
+
+  if ((await provider.getBalance(address)) === 0n) {
+    throw new Error(
+      `Batcher deployer ${address} has zero balance; aborting instead of falling ` +
+        'back to another signer. Fund the PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT account and retry.'
+    );
+  }
+
+  return { deployer, address };
+}
+
+/**
  * Checks balance before individual contract deployment.
  * Estimates gas for a typical contract deployment transaction.
  */
