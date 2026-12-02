@@ -8,6 +8,7 @@ import {
   saveOutput,
   deployIfNeededAtNonce,
   waitAndVerify,
+  resolveBatcherDeployer,
   logger
 } from '../deployUtils';
 import { Contract } from 'ethers'; // Import the generic Contract type for assertions
@@ -298,5 +299,105 @@ describe('deployUtils (using Hardhat)', function () {
       expect(standardAttempted).to.be.true;
       expect(sourcifyAttempted).to.be.false;
     });
+  });
+});
+
+// Drives the real in-process hardhat network provider so hardhat_setBalance
+// can force funding states for the fail-closed deployer path.
+describe('resolveBatcherDeployer (fail-closed deployer selection)', function () {
+  const ENV_VAR = 'PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT';
+  let savedEnv: string | undefined;
+
+  beforeEach(function () {
+    savedEnv = process.env[ENV_VAR];
+    delete process.env[ENV_VAR];
+  });
+
+  afterEach(function () {
+    if (savedEnv === undefined) {
+      delete process.env[ENV_VAR];
+    } else {
+      process.env[ENV_VAR] = savedEnv;
+    }
+  });
+
+  // Throwaway test keys, generated per test; never funded outside these tests.
+  const throwawayWallet = (): ethers.Wallet =>
+    new ethers.Wallet(ethers.Wallet.createRandom().privateKey);
+
+  const setBalance = (address: string, wei: bigint): Promise<unknown> =>
+    ethers.provider.send('hardhat_setBalance', [
+      address,
+      ethers.toQuantity(wei)
+    ]);
+
+  it('rejects a missing PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT', async function () {
+    await expect(resolveBatcherDeployer(ethers.provider)).to.be.rejectedWith(
+      'PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT is required and must be a valid secp256k1 private key'
+    );
+  });
+
+  it('rejects malformed keys with the same validation error', async function () {
+    const malformedKeys = [
+      '0x' + 'a'.repeat(63), // one hex char short
+      '0x' + 'a'.repeat(65), // one hex char long
+      '0x' + 'z'.repeat(64), // non-hex characters
+      '' // empty
+    ];
+    for (const key of malformedKeys) {
+      process.env[ENV_VAR] = key;
+      await expect(resolveBatcherDeployer(ethers.provider)).to.be.rejectedWith(
+        'PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT is required and must be a valid secp256k1 private key'
+      );
+    }
+  });
+
+  it('accepts a valid funded key without the 0x prefix', async function () {
+    const wallet = throwawayWallet();
+    process.env[ENV_VAR] = wallet.privateKey.slice(2); // strip 0x
+    await setBalance(wallet.address, 10n ** 18n);
+
+    const { deployer, address } = await resolveBatcherDeployer(ethers.provider);
+    expect(address).to.equal(wallet.address);
+    expect((deployer as ethers.Wallet).privateKey).to.equal(wallet.privateKey);
+  });
+
+  it('rejects an unfunded designated key without broadcasting a transaction', async function () {
+    const wallet = throwawayWallet(); // fresh random address, zero balance
+    process.env[ENV_VAR] = wallet.privateKey;
+
+    const nonceBefore = await ethers.provider.getTransactionCount(
+      wallet.address
+    );
+    await expect(resolveBatcherDeployer(ethers.provider)).to.be.rejectedWith(
+      `Batcher deployer ${wallet.address} has zero balance; aborting instead of falling back to another signer.`
+    );
+    expect(await ethers.provider.getTransactionCount(wallet.address)).to.equal(
+      nonceBefore
+    );
+  });
+
+  it('still aborts when an unrelated third-party-funded address is wealthy', async function () {
+    // CWE-807 regression: anyone can fund any address; a funded neighbor must
+    // never change which key deploys or rescue an unfunded designated key.
+    const wallet = throwawayWallet();
+    process.env[ENV_VAR] = wallet.privateKey;
+
+    const richNeighbor = throwawayWallet();
+    await setBalance(richNeighbor.address, 100n * 10n ** 18n);
+
+    await expect(resolveBatcherDeployer(ethers.provider)).to.be.rejectedWith(
+      `Batcher deployer ${wallet.address} has zero balance; aborting instead of falling back to another signer.`
+    );
+  });
+
+  it('resolves a funded designated key connected to the live provider', async function () {
+    const wallet = throwawayWallet();
+    process.env[ENV_VAR] = wallet.privateKey;
+    await setBalance(wallet.address, 10n ** 18n);
+
+    const { deployer, address } = await resolveBatcherDeployer(ethers.provider);
+    expect(address).to.equal(wallet.address);
+    expect(await deployer.provider!.getBalance(address)).to.equal(10n ** 18n);
   });
 });

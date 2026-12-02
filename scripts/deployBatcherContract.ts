@@ -1,6 +1,11 @@
 import hre, { ethers } from 'hardhat';
 import { Contract } from 'ethers';
-import { logger, waitAndVerify, checkSufficientBalance } from '../deployUtils';
+import {
+  logger,
+  waitAndVerify,
+  checkSufficientBalance,
+  resolveBatcherDeployer
+} from '../deployUtils';
 import fs from 'fs';
 import { setupBigBlocksForBatcherDeployment } from './enableBigBlocks';
 import { isBigBlocksSupported } from '../config/bigBlocksConfig';
@@ -23,50 +28,21 @@ async function main() {
   // --- 1. Setup & Configuration ---
   logger.step('1. Setting up deployer and network information...');
 
-  // Deployer identity is fixed: the PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT
-  // secret, loaded directly instead of via an ethers.getSigners() index lookup
-  // (same pattern as scripts/transferBatcherOwnership.ts). Selection is
-  // fail-closed: a missing or unfunded key aborts the script. Signer balances
-  // are attacker-influenceable (anyone can send funds to an address) and must
-  // never determine the deployer/owner identity.
-  // Accepts the key with or without the 0x prefix (hardhat config accepts both).
-  const deployerKeyRaw = (
-    process.env.PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT || ''
-  ).trim();
-  const deployerKey = deployerKeyRaw.startsWith('0x')
-    ? deployerKeyRaw
-    : `0x${deployerKeyRaw}`;
-  if (!/^0x[0-9a-fA-F]{64}$/.test(deployerKey)) {
-    throw new Error(
-      'PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT is required and must be a valid secp256k1 private key'
-    );
-  }
-  const batcherDeployer = new ethers.Wallet(deployerKey, ethers.provider);
-  const address = await batcherDeployer.getAddress();
-
-  if ((await ethers.provider.getBalance(address)) === 0n) {
-    throw new Error(
-      `Batcher deployer ${address} has zero balance; aborting instead of falling ` +
-        'back to another signer. Fund the PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT account and retry.'
-    );
-  }
-
-  // Diagnostic only: log configured signer balances; never used for selection.
-  const signers = await ethers.getSigners();
-  const signerInfos = await Promise.all(
-    signers.map(async (s, i) => {
-      const addr = await s.getAddress();
-      const bal = await ethers.provider.getBalance(addr);
-      return { index: i, addr, balance: bal };
-    })
+  // Deployer identity is fixed and fail-closed: resolveBatcherDeployer loads
+  // the PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT secret directly (never an
+  // ethers.getSigners() index lookup) and aborts on a missing, malformed, or
+  // unfunded key. Signer balances are attacker-influenceable and must never
+  // determine the deployer/owner identity.
+  const { deployer: batcherDeployer, address } = await resolveBatcherDeployer(
+    ethers.provider
   );
-  logger.info('Available signer balances (diagnostics only):');
-  signerInfos.forEach((s) =>
-    logger.info(
-      `  [${s.index}] ${s.addr} balance=${ethers.formatEther(s.balance)} ETH${
-        s.addr === address ? ' (deployer)' : ''
-      }`
-    )
+
+  // Diagnostic only: log the designated deployer's balance. Config accounts
+  // are never read; this cannot influence selection.
+  logger.info(
+    `Batcher deployer ${address} balance=${ethers.formatEther(
+      await ethers.provider.getBalance(address)
+    )} ETH`
   );
 
   const { chainId } = await ethers.provider.getNetwork();
