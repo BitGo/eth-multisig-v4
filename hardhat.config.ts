@@ -9,13 +9,7 @@ import 'solidity-coverage';
 import { CHAIN_IDS } from './config/chainIds';
 
 const {
-  MAINNET_PRIVATE_KEY_FOR_CONTRACT_DEPLOYMENT,
-  TESTNET_PRIVATE_KEY_FOR_CONTRACT_DEPLOYMENT,
-  PRIVATE_KEY_FOR_V4_CONTRACT_DEPLOYMENT,
   QUICKNODE_ETH_MAINNET_API_KEY,
-  PRIVATE_KEY_FOR_V4_CONTRACT_DEPLOYMENT_BACKUP,
-  PRIVATE_KEY_FOR_V1_WALLET_CONTRACT_DEPLOYMENT,
-  PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT,
   QUICKNODE_ARBITRUM_ONE_API_KEY,
   ETHERSCAN_API_KEY,
   ALCHEMY_POLYGON_API_KEY,
@@ -52,6 +46,36 @@ const {
   ARCUSDC_EXPLORER_API_KEY,
   DOGEOS_EXPLORER_API_KEY
 } = process.env;
+
+// Hardhat validates every network's accounts at config load, so the deployer
+// key env vars must always hold a valid 32-byte value. In secretless CI
+// (lint/test) they are absent or empty; substitute a public throwaway key
+// there. Real deployments always run with the real environment secrets set,
+// and the deploy/update scripts that read the batcher key directly fail
+// closed when it is missing.
+const CI_FALLBACK_PRIVATE_KEY = `0x${'11'.repeat(32)}`;
+const deployerKey = (raw: string | undefined): string => {
+  const key = raw?.trim();
+  return key ? key : CI_FALLBACK_PRIVATE_KEY;
+};
+const MAINNET_PRIVATE_KEY_FOR_CONTRACT_DEPLOYMENT = deployerKey(
+  process.env.MAINNET_PRIVATE_KEY_FOR_CONTRACT_DEPLOYMENT
+);
+const TESTNET_PRIVATE_KEY_FOR_CONTRACT_DEPLOYMENT = deployerKey(
+  process.env.TESTNET_PRIVATE_KEY_FOR_CONTRACT_DEPLOYMENT
+);
+const PRIVATE_KEY_FOR_V4_CONTRACT_DEPLOYMENT = deployerKey(
+  process.env.PRIVATE_KEY_FOR_V4_CONTRACT_DEPLOYMENT
+);
+const PRIVATE_KEY_FOR_V4_CONTRACT_DEPLOYMENT_BACKUP = deployerKey(
+  process.env.PRIVATE_KEY_FOR_V4_CONTRACT_DEPLOYMENT_BACKUP
+);
+const PRIVATE_KEY_FOR_V1_WALLET_CONTRACT_DEPLOYMENT = deployerKey(
+  process.env.PRIVATE_KEY_FOR_V1_WALLET_CONTRACT_DEPLOYMENT
+);
+const PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT = deployerKey(
+  process.env.PRIVATE_KEY_FOR_BATCHER_CONTRACT_DEPLOYMENT
+);
 
 const ETHERSCAN_V2_URL = 'https://api.etherscan.io/v2/api?chainid=';
 
