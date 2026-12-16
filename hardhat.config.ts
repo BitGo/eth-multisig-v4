@@ -7,6 +7,7 @@ import '@nomicfoundation/hardhat-verify';
 import 'hardhat-gas-reporter';
 import 'solidity-coverage';
 import { CHAIN_IDS } from './config/chainIds';
+import { randomBytes } from 'crypto';
 
 const {
   QUICKNODE_ETH_MAINNET_API_KEY,
@@ -53,7 +54,12 @@ const {
 // there. Real deployments always run with the real environment secrets set,
 // and the deploy/update scripts that read the batcher key directly fail
 // closed when it is missing.
-const CI_FALLBACK_PRIVATE_KEY = `0x${'11'.repeat(32)}`;
+// The throwaway must be generated per load, never committed: a key checked
+// into this public repo is publicly known and must never sit in any
+// network's accounts (CECHO-3032). It exists only so hardhat's config-load
+// account validation passes in secretless CI; it is unfunded and nothing
+// signs with it — deploy/update scripts read keys from env and fail closed.
+const CI_FALLBACK_PRIVATE_KEY = `0x${randomBytes(32).toString('hex')}`;
 const deployerKey = (raw: string | undefined): string => {
   const key = raw?.trim();
   return key ? key : CI_FALLBACK_PRIVATE_KEY;
