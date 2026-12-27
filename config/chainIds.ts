@@ -46,7 +46,7 @@ export const CHAIN_IDS = {
   HBAREVM: 295,
   FLUENTETH: 25363,
   MANTLE: 5000,
-  DOGEOS: 123456, //TODO: WIN-8075: change it with correct mainnet details, when its available
+  DOGEOS: 123456, //TODO: WIN-8075: change it with correct mainnet details, when it's available
   opBNB: 204,
   JOVAYETH: 5734951,
   OKB: 196,
